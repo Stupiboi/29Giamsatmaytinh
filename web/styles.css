@@ -398,6 +398,58 @@ button:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visibl
   min-height: 0;
 }
 
+.screen-backdrop[hidden] {
+  display: none;
+}
+
+.screen-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(30, 36, 48, 0.72);
+  backdrop-filter: blur(4px);
+  z-index: 900;
+}
+
+.tab-pane.screen-popup {
+  position: fixed;
+  inset: 32px 48px;
+  z-index: 950;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  animation: popup-enter 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes popup-enter {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.tab-pane.screen-popup .screen-stage {
+  padding: 16px 20px;
+}
+
+.tab-pane.screen-popup #screen-canvas,
+.tab-pane.screen-popup #diff-overlay-canvas {
+  max-height: calc(100vh - 265px);
+  width: auto;
+  max-width: 100%;
+}
+
+.screen-popup-title[hidden],
+#popup-lock-btn[hidden] {
+  display: none;
+}
+
+.screen-popup-title {
+  font-weight: 700;
+  color: var(--ink-primary);
+  padding-right: 6px;
+  border-right: 1px solid var(--border-subtle);
+}
+
 .station-board,
 .inspector {
   background: var(--bg-panel);
@@ -696,6 +748,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visibl
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.screen-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .screen-stage {
@@ -705,16 +765,127 @@ button:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visibl
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 1;
+  min-height: 0;
+}
+
+.screen-stage:fullscreen {
+  padding: 12px;
+  background: #050919;
+}
+
+.screen-stage:fullscreen #screen-canvas,
+.screen-stage:fullscreen #diff-overlay-canvas {
+  max-width: 100vw;
+  max-height: 100vh;
+  width: auto;
+  height: auto;
+}
+
+.canvas-frame {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  max-height: 100%;
 }
 
 #screen-canvas {
   width: 100%;
   height: auto;
+  max-width: 100%;
   aspect-ratio: 16 / 9;
   background: #050919;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   display: block;
+}
+
+#diff-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: 4px;
+}
+
+#diff-overlay-canvas[hidden] {
+  display: none;
+}
+
+.diff-telemetry {
+  margin: 0 16px;
+  padding: 10px 12px;
+  background: var(--bg-ground);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 16px);
+  grid-template-rows: repeat(4, 10px);
+  gap: 2px;
+  padding: 4px;
+  background: #070C22;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.diff-cell {
+  background: #16234F;
+  border-radius: 1px;
+  transition: background-color 180ms ease;
+}
+
+.diff-cell.sent {
+  background: var(--line-green);
+}
+
+.diff-cell.keyframe {
+  background: var(--line-amber);
+}
+
+.diff-metrics {
+  flex: 1;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diff-metrics-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.diff-type-badge {
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  background: #16234F;
+  color: var(--ink-secondary);
+}
+
+.diff-type-badge.delta {
+  background: rgba(34, 177, 76, 0.2);
+  color: #86EFAC;
+  border: 1px solid rgba(34, 177, 76, 0.5);
+}
+
+.diff-type-badge.keyframe {
+  background: rgba(255, 194, 14, 0.18);
+  color: #FDE68A;
+  border: 1px solid rgba(255, 194, 14, 0.5);
 }
 
 #screen-canvas.controlling {
@@ -771,4 +942,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visibl
   .meter-cell { min-width: 72px; }
   .inspector-head { padding: 12px 14px; }
   .inspector-controls { padding: 8px 14px; }
+  .tab-pane.screen-popup { inset: 12px; }
 }

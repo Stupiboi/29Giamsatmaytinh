@@ -198,18 +198,39 @@
         </div>
       </div>
 
+      <div class="screen-backdrop" id="screen-backdrop" hidden></div>
       <div class="tab-pane" id="tab-screen" hidden>
         <div class="screen-toolbar">
-          <button type="button" class="btn-secondary" id="control-toggle-btn" disabled>Remote Control: OFF</button>
+          <div class="screen-toolbar-actions">
+            <span class="mono screen-popup-title" id="screen-popup-title" hidden></span>
+            <button type="button" class="btn-secondary" id="control-toggle-btn" disabled>Remote Control: OFF</button>
+            <button type="button" class="btn-danger-outline" id="popup-lock-btn" hidden disabled>Lock</button>
+            <button type="button" class="btn-secondary" id="diff-toggle-btn">Diff Overlay: OFF</button>
+            <button type="button" class="btn-secondary" id="expand-screen-btn">Expand</button>
+            <button type="button" class="btn-secondary" id="fullscreen-screen-btn">Fullscreen</button>
+          </div>
           <span class="mono sub-meta" id="screen-stats">Waiting for frame...</span>
         </div>
-        <div class="screen-stage">
-          <canvas id="screen-canvas" width="960" height="540" tabindex="0" aria-label="Remote student screen"></canvas>
+        <div class="screen-stage" id="screen-stage">
+          <div class="canvas-frame" id="canvas-frame">
+            <canvas id="screen-canvas" width="960" height="540" tabindex="0" aria-label="Remote student screen"></canvas>
+            <canvas id="diff-overlay-canvas" width="960" height="540" aria-hidden="true" hidden></canvas>
+          </div>
           <div class="screen-placeholder" id="screen-placeholder">
             Select an online workstation to start live screen streaming.
           </div>
         </div>
-        <p class="screen-hint">When Remote Control is ON, click the screen above to focus and send mouse/keyboard input.</p>
+        <div class="diff-telemetry" id="diff-telemetry">
+          <div class="diff-grid" id="diff-grid" aria-label="6 by 4 screen tile diff map"></div>
+          <div class="diff-metrics">
+            <div class="diff-metrics-top">
+              <span class="diff-type-badge" id="diff-type-badge">IDLE</span>
+              <span class="mono" id="diff-tile-summary">0 / 24 tiles sent</span>
+            </div>
+            <div class="mono sub-meta" id="diff-bytes-summary">Waiting for first keyframe to measure diff savings...</div>
+          </div>
+        </div>
+        <p class="screen-hint">Use Expand or Fullscreen to enlarge. Toggle Diff Overlay to highlight changed 6×4 screen tiles in real time.</p>
       </div>
     </aside>
   </main>

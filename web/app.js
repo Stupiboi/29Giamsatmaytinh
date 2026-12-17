@@ -12,9 +12,14 @@
     procCache: new Map(),
     loadingProc: false,
     remoteControl: false,
+    diffOverlay: false,
+    screenExpanded: false,
     screenSource: null,
     screenClientId: null,
     frameCount: 0,
+    lastKeyframeBytes: 0,
+    totalSentBytes: 0,
+    totalFullBytes: 0,
     lastMouseMoveSent: 0
   };
 
@@ -54,20 +59,42 @@
     procMeta: document.getElementById('proc-meta'),
     procTcpBadge: document.getElementById('proc-tcp-badge'),
     lockOneBtn: document.getElementById('lock-one-btn'),
+    popupLockBtn: document.getElementById('popup-lock-btn'),
+    screenBackdrop: document.getElementById('screen-backdrop'),
+    screenPopupTitle: document.getElementById('screen-popup-title'),
     refreshBtn: document.getElementById('refresh-proc-btn'),
     procSearch: document.getElementById('proc-search'),
     procTbody: document.getElementById('proc-tbody'),
     procEmpty: document.getElementById('proc-empty'),
+    workspace: document.querySelector('.workspace'),
     tabProcesses: document.getElementById('tab-processes'),
     tabScreen: document.getElementById('tab-screen'),
     controlToggleBtn: document.getElementById('control-toggle-btn'),
+    diffToggleBtn: document.getElementById('diff-toggle-btn'),
+    expandScreenBtn: document.getElementById('expand-screen-btn'),
+    fullscreenScreenBtn: document.getElementById('fullscreen-screen-btn'),
+    screenStage: document.getElementById('screen-stage'),
     screenStats: document.getElementById('screen-stats'),
     screenCanvas: document.getElementById('screen-canvas'),
+    diffOverlayCanvas: document.getElementById('diff-overlay-canvas'),
+    diffGrid: document.getElementById('diff-grid'),
+    diffTypeBadge: document.getElementById('diff-type-badge'),
+    diffTileSummary: document.getElementById('diff-tile-summary'),
+    diffBytesSummary: document.getElementById('diff-bytes-summary'),
     screenPlaceholder: document.getElementById('screen-placeholder')
   };
 
   const ctx = els.screenCanvas.getContext('2d');
+  const diffCtx = els.diffOverlayCanvas.getContext('2d');
   let toastTimer = null;
+  let diffFadeTimer = null;
+
+  for (let i = 0; i < 24; i++) {
+    const cell = document.createElement('span');
+    cell.className = 'diff-cell';
+    els.diffGrid.appendChild(cell);
+  }
+  const diffCells = Array.from(els.diffGrid.children);
 
   function showToast(text) {
     els.actionToast.textContent = text;
@@ -238,6 +265,7 @@
       els.procTcpBadge.classList.remove('active');
       els.refreshBtn.disabled = true;
       els.lockOneBtn.disabled = true;
+      els.popupLockBtn.disabled = true;
       els.controlToggleBtn.disabled = true;
       els.procTbody.innerHTML = '';
       els.procEmpty.hidden = false;
@@ -252,6 +280,10 @@
     els.lockOneBtn.disabled = !client.tcpConnected;
     els.lockOneBtn.textContent = client.locked ? 'Unlock' : 'Lock';
     els.lockOneBtn.classList.toggle('is-locked', Boolean(client.locked));
+    els.popupLockBtn.disabled = !client.tcpConnected;
+    els.popupLockBtn.textContent = client.locked ? 'Unlock' : 'Lock';
+    els.popupLockBtn.classList.toggle('is-locked', Boolean(client.locked));
+    els.screenPopupTitle.textContent = client.clientId;
     els.controlToggleBtn.disabled = !client.tcpConnected;
 
     const cached = state.procCache.get(client.clientId);
@@ -304,6 +336,10 @@
     closeScreenStream();
     state.screenClientId = state.selectedId;
     state.frameCount = 0;
+    state.lastKeyframeBytes = 0;
+    state.totalSentBytes = 0;
+    state.totalFullBytes = 0;
+    updateDiffTelemetry(null);
     els.screenStats.textContent = 'Connecting stream...';
     els.screenPlaceholder.hidden = false;
     els.screenPlaceholder.textContent = `Starting remote screen stream for ${state.selectedId}...`;
@@ -324,10 +360,13 @@
     if (els.screenCanvas.width !== frame.screenW || els.screenCanvas.height !== frame.screenH) {
       els.screenCanvas.width = frame.screenW;
       els.screenCanvas.height = frame.screenH;
+      els.screenCanvas.style.aspectRatio = `${frame.screenW} / ${frame.screenH}`;
+      els.diffOverlayCanvas.width = frame.screenW;
+      els.diffOverlayCanvas.height = frame.screenH;
     }
     els.screenPlaceholder.hidden = true;
     state.frameCount++;
-    els.screenStats.textContent = `${frame.screenW}×${frame.screenH} · ${frame.tiles.length} tile(s) · #${state.frameCount}`;
+    els.screenStats.textContent = `${frame.screenW}×${frame.screenH} · ${frame.tiles.length}/24 tiles · #${state.frameCount}`;
 
     for (const t of frame.tiles) {
       const img = new Image();
@@ -336,6 +375,100 @@
       };
       img.src = t.data;
     }
+    updateDiffTelemetry(frame);
+    if (state.diffOverlay) {
+      drawDiffOverlay(frame);
+    }
+  }
+
+  function updateDiffTelemetry(frame) {
+    if (!frame) {
+      diffCells.forEach(c => c.classList.remove('sent', 'keyframe'));
+      els.diffTypeBadge.textContent = 'IDLE';
+      els.diffTypeBadge.className = 'diff-type-badge';
+      els.diffTileSummary.textContent = '0 / 24 tiles sent';
+      els.diffBytesSummary.textContent = 'Waiting for first keyframe to measure diff savings...';
+      return;
+    }
+
+    let frameBytes = 0;
+    const activeIdx = new Set();
+    for (const t of frame.tiles) {
+      const comma = t.data.indexOf(',');
+      if (comma >= 0) {
+        frameBytes += Math.floor((t.data.length - comma - 1) * 0.75);
+      }
+      const col = Math.min(5, Math.floor(((t.x + t.w / 2) * 6) / frame.screenW));
+      const row = Math.min(3, Math.floor(((t.y + t.h / 2) * 4) / frame.screenH));
+      activeIdx.add(row * 6 + col);
+    }
+
+    if (frame.keyframe || state.lastKeyframeBytes === 0) {
+      state.lastKeyframeBytes = Math.max(frameBytes, 1);
+    }
+    state.totalSentBytes += frameBytes;
+    state.totalFullBytes += state.lastKeyframeBytes;
+
+    diffCells.forEach((cell, idx) => {
+      const hit = activeIdx.has(idx);
+      cell.classList.toggle('sent', hit && !frame.keyframe);
+      cell.classList.toggle('keyframe', hit && frame.keyframe);
+    });
+
+    els.diffTypeBadge.textContent = frame.keyframe ? 'KEYFRAME' : 'DELTA DIFF';
+    els.diffTypeBadge.className = `diff-type-badge ${frame.keyframe ? 'keyframe' : 'delta'}`;
+    const tileSavedPct = Math.round(((24 - frame.tiles.length) / 24) * 100);
+    els.diffTileSummary.textContent = `${frame.tiles.length} / 24 tiles (${tileSavedPct}% skipped)`;
+
+    const frameKb = (frameBytes / 1024).toFixed(1);
+    const fullKb = (state.lastKeyframeBytes / 1024).toFixed(1);
+    const sessionSavedPct = state.totalFullBytes > 0
+      ? Math.max(0, Math.round(((state.totalFullBytes - state.totalSentBytes) / state.totalFullBytes) * 100))
+      : 0;
+    els.diffBytesSummary.textContent = `This frame: ${frameKb} KB (vs ${fullKb} KB full) · Session saved: ${sessionSavedPct}%`;
+  }
+
+  function drawDiffOverlay(frame) {
+    const w = els.diffOverlayCanvas.width;
+    const h = els.diffOverlayCanvas.height;
+    diffCtx.clearRect(0, 0, w, h);
+
+    // Draw subtle 6x4 tile grid lines
+    diffCtx.strokeStyle = 'rgba(147, 197, 253, 0.25)';
+    diffCtx.lineWidth = 1;
+    for (let c = 1; c < 6; c++) {
+      const x = Math.round((c * w) / 6);
+      diffCtx.beginPath(); diffCtx.moveTo(x, 0); diffCtx.lineTo(x, h); diffCtx.stroke();
+    }
+    for (let r = 1; r < 4; r++) {
+      const y = Math.round((r * h) / 4);
+      diffCtx.beginPath(); diffCtx.moveTo(0, y); diffCtx.lineTo(w, y); diffCtx.stroke();
+    }
+
+    // Highlight changed tiles that arrived in this frame
+    for (const t of frame.tiles) {
+      diffCtx.fillStyle = frame.keyframe ? 'rgba(255, 194, 14, 0.10)' : 'rgba(34, 177, 76, 0.22)';
+      diffCtx.fillRect(t.x, t.y, t.w, t.h);
+      diffCtx.strokeStyle = frame.keyframe ? '#FFC20E' : '#22B14C';
+      diffCtx.lineWidth = 2;
+      diffCtx.strokeRect(t.x + 1, t.y + 1, Math.max(1, t.w - 2), Math.max(1, t.h - 2));
+    }
+
+    if (diffFadeTimer) clearTimeout(diffFadeTimer);
+    diffFadeTimer = setTimeout(() => {
+      if (!state.diffOverlay) return;
+      diffCtx.clearRect(0, 0, w, h);
+      diffCtx.strokeStyle = 'rgba(147, 197, 253, 0.22)';
+      diffCtx.lineWidth = 1;
+      for (let c = 1; c < 6; c++) {
+        const x = Math.round((c * w) / 6);
+        diffCtx.beginPath(); diffCtx.moveTo(x, 0); diffCtx.lineTo(x, h); diffCtx.stroke();
+      }
+      for (let r = 1; r < 4; r++) {
+        const y = Math.round((r * h) / 4);
+        diffCtx.beginPath(); diffCtx.moveTo(0, y); diffCtx.lineTo(w, y); diffCtx.stroke();
+      }
+    }, 450);
   }
 
   async function postJson(url, body) {
@@ -381,6 +514,19 @@
     }
   }
 
+  function setScreenExpanded(expanded) {
+    state.screenExpanded = expanded;
+    els.tabScreen.classList.toggle('screen-popup', expanded);
+    els.screenBackdrop.hidden = !expanded;
+    els.screenPopupTitle.hidden = !expanded;
+    els.popupLockBtn.hidden = !expanded;
+    els.expandScreenBtn.textContent = expanded ? 'Close' : 'Expand';
+    els.expandScreenBtn.classList.toggle('active', expanded);
+    if (expanded) {
+      els.screenCanvas.focus();
+    }
+  }
+
   function setActiveTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
@@ -390,6 +536,7 @@
       ensureScreenStream();
     } else {
       setRemoteControl(false);
+      setScreenExpanded(false);
       closeScreenStream();
     }
   }
@@ -466,7 +613,7 @@
   els.procSearch.addEventListener('input', () => { state.procSearch = els.procSearch.value; renderInspector(); });
   els.refreshBtn.addEventListener('click', () => { if (state.selectedId) fetchProcesses(state.selectedId, true); });
 
-  els.lockOneBtn.addEventListener('click', async () => {
+  async function toggleSelectedLock() {
     const client = (state.envelope.clients || []).find(c => c.clientId === state.selectedId);
     if (!client) return;
     const nextLocked = !client.locked;
@@ -475,7 +622,10 @@
       message: 'Màn hình đang bị khóa bởi giáo viên.'
     });
     showToast(ok ? `${client.clientId}: ${nextLocked ? 'Locked' : 'Unlocked'}` : `Failed to toggle lock on ${client.clientId}`);
-  });
+  }
+
+  els.lockOneBtn.addEventListener('click', toggleSelectedLock);
+  els.popupLockBtn.addEventListener('click', toggleSelectedLock);
 
   els.lockAllBtn.addEventListener('click', async () => {
     const { ok, data } = await postJson('/api/clients/lock-all', { locked: true, message: 'Cả lớp tạm dừng thao tác theo yêu cầu giáo viên.' });
@@ -525,6 +675,29 @@
   });
 
   els.controlToggleBtn.addEventListener('click', () => setRemoteControl(!state.remoteControl));
+  els.diffToggleBtn.addEventListener('click', () => {
+    state.diffOverlay = !state.diffOverlay;
+    els.diffOverlayCanvas.hidden = !state.diffOverlay;
+    els.diffToggleBtn.textContent = state.diffOverlay ? 'Diff Overlay: ON' : 'Diff Overlay: OFF';
+    els.diffToggleBtn.classList.toggle('active', state.diffOverlay);
+    if (!state.diffOverlay) {
+      diffCtx.clearRect(0, 0, els.diffOverlayCanvas.width, els.diffOverlayCanvas.height);
+    }
+  });
+  els.expandScreenBtn.addEventListener('click', () => setScreenExpanded(!state.screenExpanded));
+  els.screenBackdrop.addEventListener('click', () => setScreenExpanded(false));
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && state.screenExpanded && !state.remoteControl && !document.fullscreenElement) {
+      setScreenExpanded(false);
+    }
+  });
+  els.fullscreenScreenBtn.addEventListener('click', () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if (els.screenStage.requestFullscreen) {
+      els.screenStage.requestFullscreen().catch(() => {});
+    }
+  });
 
   els.screenCanvas.addEventListener('mousemove', ev => {
     if (!state.remoteControl) return;
