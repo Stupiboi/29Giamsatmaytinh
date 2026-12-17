@@ -13,9 +13,9 @@
     loadingProc: false,
     remoteControl: false,
     diffOverlay: false,
+    miniPreviews: false,
     screenExpanded: false,
-    screenSource: null,
-    screenClientId: null,
+    screenStreams: new Map(),
     frameCount: 0,
     lastKeyframeBytes: 0,
     totalSentBytes: 0,
@@ -42,10 +42,12 @@
     cntOnline: document.getElementById('cnt-online'),
     cntLate: document.getElementById('cnt-late'),
     cntOffline: document.getElementById('cnt-offline'),
+    stationTable: document.getElementById('station-table'),
     tbody: document.getElementById('station-tbody'),
     emptyState: document.getElementById('empty-state'),
     sortSelect: document.getElementById('sort-select'),
     searchInput: document.getElementById('search-input'),
+    miniPreviewBtn: document.getElementById('mini-preview-btn'),
     lockAllBtn: document.getElementById('lock-all-btn'),
     unlockAllBtn: document.getElementById('unlock-all-btn'),
     toggleNotifyBtn: document.getElementById('toggle-notify-btn'),
@@ -204,13 +206,14 @@
     const clients = visibleClients();
     const total = (state.envelope.clients || []).length;
     els.emptyState.hidden = total > 0;
+    els.stationTable.classList.toggle('no-previews', !state.miniPreviews);
 
     if (total > 0 && !state.selectedId) {
       selectClient(state.envelope.clients[0].clientId, false);
     }
 
     if (clients.length === 0 && total > 0) {
-      els.tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:28px;">No workstations match the active filter.</td></tr>`;
+      els.tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--ink-muted);padding:28px;">No workstations match the active filter.</td></tr>`;
       return;
     }
 
@@ -222,8 +225,17 @@
       const ramPct = Number(c.ramPercent || 0);
       const ramText = c.ramTotalMb ? `${(c.ramUsedMb / 1024).toFixed(1)} / ${(c.ramTotalMb / 1024).toFixed(0)} GB` : '—';
       const lockedBadge = c.locked ? `<span class="status-badge badge-locked">LOCKED</span>` : '';
+      const streamEntry = state.screenStreams.get(c.clientId);
+      const hasThumb = Boolean(streamEntry && streamEntry.hasFrame && !isOffline);
+      const emptyLabel = isOffline ? 'OFFLINE' : (c.tcpConnected ? 'LIVE...' : 'NO TCP');
 
       return `<tr class="station-row${selected}${offClass}" tabindex="0" data-client-id="${esc(c.clientId)}">
+        <td class="col-preview">
+          <div class="mini-screen-wrap" title="Click to select, double-click to expand live screen">
+            <canvas class="mini-screen-canvas" width="96" height="54" data-mini-id="${esc(c.clientId)}"></canvas>
+            <span class="mini-screen-empty" data-mini-empty="${esc(c.clientId)}"${hasThumb ? ' hidden' : ''}>${emptyLabel}</span>
+          </div>
+        </td>
         <td>
           <span class="station-name">${esc(c.clientId)}</span>
           <span class="sub-meta mono">${c.tcpConnected ? 'TCP LINKED' : 'UDP ONLY'}</span>
@@ -254,6 +266,10 @@
         <td>${beatSegmentsHtml(c)}</td>
       </tr>`;
     }).join('');
+
+    if (state.miniPreviews) {
+      repaintAllMiniCanvases();
+    }
   }
 
   function renderInspector() {
@@ -318,67 +334,143 @@
   }
 
   function closeScreenStream() {
-    if (state.screenSource) {
-      state.screenSource.close();
-      state.screenSource = null;
+    for (const entry of state.screenStreams.values()) {
+      entry.es.close();
     }
-    state.screenClientId = null;
+    state.screenStreams.clear();
   }
 
-  function ensureScreenStream() {
-    if (state.activeTab !== 'screen' || !state.selectedId) {
-      closeScreenStream();
-      return;
+  function repaintMiniCanvas(clientId) {
+    if (!state.miniPreviews) return;
+    const entry = state.screenStreams.get(clientId);
+    if (!entry || !entry.hasFrame) return;
+    const canvas = els.tbody.querySelector(`.mini-screen-canvas[data-mini-id="${CSS.escape(clientId)}"]`);
+    if (canvas) {
+      canvas.getContext('2d').drawImage(entry.backCanvas, 0, 0, canvas.width, canvas.height);
     }
-    if (state.screenClientId === state.selectedId && state.screenSource) {
-      return;
-    }
-    closeScreenStream();
-    state.screenClientId = state.selectedId;
-    state.frameCount = 0;
-    state.lastKeyframeBytes = 0;
-    state.totalSentBytes = 0;
-    state.totalFullBytes = 0;
-    updateDiffTelemetry(null);
-    els.screenStats.textContent = 'Connecting stream...';
-    els.screenPlaceholder.hidden = false;
-    els.screenPlaceholder.textContent = `Starting remote screen stream for ${state.selectedId}...`;
+    const empty = els.tbody.querySelector(`.mini-screen-empty[data-mini-empty="${CSS.escape(clientId)}"]`);
+    if (empty) empty.hidden = true;
+  }
 
-    const es = new EventSource(`/api/clients/${encodeURIComponent(state.selectedId)}/screen`);
-    state.screenSource = es;
+  function repaintAllMiniCanvases() {
+    for (const clientId of state.screenStreams.keys()) {
+      repaintMiniCanvas(clientId);
+    }
+  }
+
+  function syncScreenStreams() {
+    const needed = new Set();
+    if (state.miniPreviews) {
+      for (const c of (state.envelope.clients || [])) {
+        if (c.tcpConnected && c.status !== 'OFFLINE') {
+          needed.add(c.clientId);
+        }
+      }
+    }
+    if (state.activeTab === 'screen' && state.selectedId) {
+      needed.add(state.selectedId);
+    }
+
+    for (const [clientId, entry] of state.screenStreams.entries()) {
+      if (!needed.has(clientId)) {
+        entry.es.close();
+        state.screenStreams.delete(clientId);
+      }
+    }
+
+    for (const clientId of needed) {
+      if (!state.screenStreams.has(clientId)) {
+        openClientStream(clientId);
+      }
+    }
+  }
+
+  function openClientStream(clientId) {
+    const backCanvas = document.createElement('canvas');
+    backCanvas.width = 960;
+    backCanvas.height = 540;
+    const backCtx = backCanvas.getContext('2d');
+    const es = new EventSource(`/api/clients/${encodeURIComponent(clientId)}/screen`);
+    const entry = { es, backCanvas, backCtx, hasFrame: false };
+    state.screenStreams.set(clientId, entry);
+
     es.addEventListener('frame', ev => {
       const frame = JSON.parse(ev.data);
-      drawFrame(frame);
+      handleClientFrame(clientId, entry, frame);
     });
     es.onerror = () => {
-      els.screenStats.textContent = 'Stream reconnecting...';
+      if (clientId === state.selectedId && state.activeTab === 'screen') {
+        els.screenStats.textContent = 'Stream reconnecting...';
+      }
     };
   }
 
-  function drawFrame(frame) {
+  function handleClientFrame(clientId, entry, frame) {
     if (!frame || !frame.screenW || !frame.screenH) return;
-    if (els.screenCanvas.width !== frame.screenW || els.screenCanvas.height !== frame.screenH) {
-      els.screenCanvas.width = frame.screenW;
-      els.screenCanvas.height = frame.screenH;
-      els.screenCanvas.style.aspectRatio = `${frame.screenW} / ${frame.screenH}`;
-      els.diffOverlayCanvas.width = frame.screenW;
-      els.diffOverlayCanvas.height = frame.screenH;
+    if (entry.backCanvas.width !== frame.screenW || entry.backCanvas.height !== frame.screenH) {
+      entry.backCanvas.width = frame.screenW;
+      entry.backCanvas.height = frame.screenH;
     }
-    els.screenPlaceholder.hidden = true;
-    state.frameCount++;
-    els.screenStats.textContent = `${frame.screenW}×${frame.screenH} · ${frame.tiles.length}/24 tiles · #${state.frameCount}`;
+
+    const isFocused = (clientId === state.selectedId && state.activeTab === 'screen');
+    if (isFocused) {
+      if (els.screenCanvas.width !== frame.screenW || els.screenCanvas.height !== frame.screenH) {
+        els.screenCanvas.width = frame.screenW;
+        els.screenCanvas.height = frame.screenH;
+        els.screenCanvas.style.aspectRatio = `${frame.screenW} / ${frame.screenH}`;
+        els.diffOverlayCanvas.width = frame.screenW;
+        els.diffOverlayCanvas.height = frame.screenH;
+      }
+      els.screenPlaceholder.hidden = true;
+      state.frameCount++;
+      els.screenStats.textContent = `${frame.screenW}×${frame.screenH} · ${frame.tiles.length}/24 tiles · #${state.frameCount}`;
+      updateDiffTelemetry(frame);
+      if (state.diffOverlay) {
+        drawDiffOverlay(frame);
+      }
+    }
 
     for (const t of frame.tiles) {
       const img = new Image();
       img.onload = () => {
-        ctx.drawImage(img, t.x, t.y, t.w, t.h);
+        entry.backCtx.drawImage(img, t.x, t.y, t.w, t.h);
+        entry.hasFrame = true;
+        if (state.miniPreviews) {
+          repaintMiniCanvas(clientId);
+        }
+        if (clientId === state.selectedId && state.activeTab === 'screen') {
+          ctx.drawImage(img, t.x, t.y, t.w, t.h);
+        }
       };
       img.src = t.data;
     }
-    updateDiffTelemetry(frame);
-    if (state.diffOverlay) {
-      drawDiffOverlay(frame);
+  }
+
+  function ensureScreenStream() {
+    if (state.activeTab === 'screen' && state.selectedId) {
+      state.frameCount = 0;
+      state.lastKeyframeBytes = 0;
+      state.totalSentBytes = 0;
+      state.totalFullBytes = 0;
+      updateDiffTelemetry(null);
+
+      const existing = state.screenStreams.get(state.selectedId);
+      if (existing && existing.hasFrame) {
+        els.screenCanvas.width = existing.backCanvas.width;
+        els.screenCanvas.height = existing.backCanvas.height;
+        els.screenCanvas.style.aspectRatio = `${existing.backCanvas.width} / ${existing.backCanvas.height}`;
+        els.diffOverlayCanvas.width = existing.backCanvas.width;
+        els.diffOverlayCanvas.height = existing.backCanvas.height;
+        ctx.drawImage(existing.backCanvas, 0, 0);
+        els.screenPlaceholder.hidden = true;
+        els.screenStats.textContent = `${existing.backCanvas.width}×${existing.backCanvas.height} · live`;
+      } else {
+        els.screenStats.textContent = 'Connecting stream...';
+        els.screenPlaceholder.hidden = false;
+        els.screenPlaceholder.textContent = `Starting remote screen stream for ${state.selectedId}...`;
+      }
     }
+    syncScreenStreams();
   }
 
   function updateDiffTelemetry(frame) {
@@ -537,7 +629,7 @@
     } else {
       setRemoteControl(false);
       setScreenExpanded(false);
-      closeScreenStream();
+      syncScreenStreams();
     }
   }
 
@@ -568,6 +660,7 @@
     renderHubMap();
     renderTable();
     renderInspector();
+    syncScreenStreams();
   }
 
   function setStreamStatus(mode, text) {
@@ -626,6 +719,28 @@
 
   els.lockOneBtn.addEventListener('click', toggleSelectedLock);
   els.popupLockBtn.addEventListener('click', toggleSelectedLock);
+
+  els.miniPreviewBtn.addEventListener('click', () => {
+    state.miniPreviews = !state.miniPreviews;
+    els.miniPreviewBtn.textContent = state.miniPreviews ? 'Mini Screens: ON' : 'Mini Screens: OFF';
+    els.miniPreviewBtn.classList.toggle('active', state.miniPreviews);
+    renderTable();
+    syncScreenStreams();
+    showToast(state.miniPreviews
+      ? 'Mini row screen previews enabled for online PCs'
+      : 'Mini row screen previews disabled (stream stopped to save bandwidth & CPU)');
+  });
+
+  els.tbody.addEventListener('dblclick', ev => {
+    const mini = ev.target.closest('.mini-screen-wrap');
+    if (!mini) return;
+    const row = mini.closest('.station-row');
+    if (row) {
+      selectClient(row.dataset.clientId, false);
+      setActiveTab('screen');
+      setScreenExpanded(true);
+    }
+  });
 
   els.lockAllBtn.addEventListener('click', async () => {
     const { ok, data } = await postJson('/api/clients/lock-all', { locked: true, message: 'Cả lớp tạm dừng thao tác theo yêu cầu giáo viên.' });

@@ -473,6 +473,49 @@ button:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visibl
   min-width: 720px;
 }
 
+.station-table.no-previews .col-preview {
+  display: none;
+}
+
+.col-preview {
+  width: 112px;
+}
+
+.mini-screen-wrap {
+  position: relative;
+  width: 96px;
+  height: 54px;
+  background: #050919;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-screen-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mini-screen-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.mini-screen-empty[hidden] {
+  display: none;
+}
+
 .station-table th {
   text-align: left;
   padding: 11px 12px;

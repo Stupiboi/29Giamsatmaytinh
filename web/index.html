@@ -93,6 +93,7 @@
 
     <div class="toolbar-right">
       <div class="classroom-actions">
+        <button type="button" class="btn-secondary" id="mini-preview-btn">Mini Screens: OFF</button>
         <button type="button" class="btn-secondary" id="lock-all-btn">Lock All</button>
         <button type="button" class="btn-secondary" id="unlock-all-btn">Unlock All</button>
         <button type="button" class="btn-secondary" id="toggle-notify-btn">Broadcast Popup</button>
@@ -128,9 +129,10 @@
   <main class="workspace">
     <section class="station-board" aria-label="Workstations">
       <div class="table-wrap">
-        <table class="station-table">
+        <table class="station-table no-previews" id="station-table">
           <thead>
             <tr>
+              <th class="col-preview">Screen</th>
               <th>Station</th>
               <th>Status</th>
               <th>IP / OS</th>
