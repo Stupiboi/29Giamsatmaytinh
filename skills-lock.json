@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "java-architect": {
+      "commit": "4144ae2edab456b5cdd823780ebb85394ea6888f",
+      "computedHash": "561bfc7d980a7a74ec3bb2a09080f670c9bc7991965f2ee0d4dc8d5e5fc939ab",
+      "skillPath": "plugin/skills/java-architect/SKILL.md",
+      "source": "Jeffallan/claude-skills",
+      "sourceType": "github"
+    },
+    "java-coding-standards": {
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "computedHash": "11df0ff4be3c05e6edf33ab47709c525fb884090b424f5c76da4610f15b0f83a",
+      "skillPath": "skills/java-coding-standards/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "java-junit": {
+      "commit": "8fd68ec08d59163eebb59a9f72c82fa29fc54de2",
+      "computedHash": "53d2be39e3fe25b0d3b5f2aa5fee78689b8e1c63d31bb96150190d31429b60fd",
+      "skillPath": "skills/java-junit/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

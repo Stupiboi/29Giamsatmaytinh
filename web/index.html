@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom Network Monitor — Lab 29</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-icon" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <circle cx="14" cy="14" r="5" stroke="#FFFFFF" stroke-width="2"/>
+        <line x1="2" y1="14" x2="9" y2="14" stroke="#22B14C" stroke-width="2.2"/>
+        <line x1="19" y1="14" x2="26" y2="14" stroke="#1E5BFF" stroke-width="2.2"/>
+        <line x1="14" y1="2" x2="14" y2="9" stroke="#FFC20E" stroke-width="2.2"/>
+        <line x1="14" y1="19" x2="14" y2="26" stroke="#E21D2D" stroke-width="2.2"/>
+      </svg>
+      <div class="brand-title">
+        <h1>Classroom Network Monitor</h1>
+        <span class="subtitle">Lab 29 Telemetry, Remote Screen &amp; Classroom Control</span>
+      </div>
+    </div>
+
+    <div class="header-metrics" aria-label="Classroom summary">
+      <div class="metric-pill">
+        <span class="metric-label">Online</span>
+        <strong class="metric-val val-green" id="sum-online">0</strong>
+      </div>
+      <div class="metric-pill">
+        <span class="metric-label">Late</span>
+        <strong class="metric-val val-amber" id="sum-late">0</strong>
+      </div>
+      <div class="metric-pill">
+        <span class="metric-label">Offline</span>
+        <strong class="metric-val val-red" id="sum-offline">0</strong>
+      </div>
+      <div class="metric-pill">
+        <span class="metric-label">Locked</span>
+        <strong class="metric-val val-red" id="sum-locked">0</strong>
+      </div>
+      <div class="metric-pill">
+        <span class="metric-label">Mean CPU</span>
+        <strong class="metric-val" id="sum-cpu">0.0%</strong>
+      </div>
+      <div class="metric-pill">
+        <span class="metric-label">Mean RAM</span>
+        <strong class="metric-val" id="sum-ram">0.0%</strong>
+      </div>
+      <div class="stream-badge" id="stream-badge" role="status" aria-live="polite">
+        <span class="stream-dot"></span>
+        <span id="stream-text">CONNECTING</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="transit-strip" aria-label="Transport channels and station topology">
+    <div class="channel-legends">
+      <div class="legend-item">
+        <span class="line-swatch swatch-green"></span>
+        <span>UDP <strong class="mono" id="udp-port-label">:9876</strong> · 5s</span>
+      </div>
+      <div class="legend-item">
+        <span class="line-swatch swatch-cobalt"></span>
+        <span>TCP <strong class="mono" id="tcp-port-label">:9877</strong> · Control</span>
+      </div>
+      <div class="legend-item">
+        <span class="line-swatch swatch-amber"></span>
+        <span>Screen <strong class="mono" id="screen-port-label">:9878</strong></span>
+      </div>
+      <div class="legend-item">
+        <span class="line-swatch swatch-scarlet"></span>
+        <span>Offline <strong class="mono">&gt;15s</strong></span>
+      </div>
+      <button type="button" class="teacher-ip-pill" id="teacher-ip-btn" title="Copy Teacher IP for Student PCs">
+        <span>Teacher IP</span>
+        <strong class="mono" id="teacher-ip-label">127.0.0.1</strong>
+      </button>
+    </div>
+    <div class="hub-map" id="hub-map" aria-label="Interactive workstation line map"></div>
+  </section>
+
+  <div class="toolbar">
+    <div class="filter-group" role="tablist" aria-label="Filter workstations by status">
+      <button type="button" class="filter-btn active" data-filter="ALL">All (<span id="cnt-all">0</span>)</button>
+      <button type="button" class="filter-btn" data-filter="ONLINE">Online (<span id="cnt-online">0</span>)</button>
+      <button type="button" class="filter-btn" data-filter="LATE">Late (<span id="cnt-late">0</span>)</button>
+      <button type="button" class="filter-btn" data-filter="OFFLINE">Offline (<span id="cnt-offline">0</span>)</button>
+    </div>
+
+    <div class="toolbar-right">
+      <div class="classroom-actions">
+        <button type="button" class="btn-secondary" id="lock-all-btn">Lock All</button>
+        <button type="button" class="btn-secondary" id="unlock-all-btn">Unlock All</button>
+        <button type="button" class="btn-secondary" id="toggle-notify-btn">Broadcast Popup</button>
+      </div>
+      <label class="sort-wrap">
+        <span>Sort</span>
+        <select id="sort-select" aria-label="Sort workstations">
+          <option value="id">Station ID</option>
+          <option value="cpu">CPU % (High–Low)</option>
+          <option value="ram">RAM % (High–Low)</option>
+          <option value="lastSeen">Last Seen (Oldest)</option>
+        </select>
+      </label>
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="M20 20l-3.5-3.5"/>
+        </svg>
+        <input id="search-input" type="search" placeholder="Filter workstation, IP, or OS..." aria-label="Filter workstation, IP, or OS">
+      </div>
+    </div>
+  </div>
+
+  <div class="notify-bar" id="notify-bar" hidden>
+    <input id="notify-title" type="text" value="Thông báo từ Giáo viên" aria-label="Popup title" placeholder="Popup title...">
+    <input id="notify-msg" type="text" aria-label="Popup message" placeholder="Nhập nội dung thông báo gửi tới học sinh...">
+    <button type="button" class="btn-secondary" id="notify-selected-btn">Send to Selected</button>
+    <button type="button" class="btn-primary" id="notify-all-btn">Send to All</button>
+  </div>
+
+  <div class="action-toast" id="action-toast" role="status" aria-live="polite" hidden></div>
+
+  <main class="workspace">
+    <section class="station-board" aria-label="Workstations">
+      <div class="table-wrap">
+        <table class="station-table">
+          <thead>
+            <tr>
+              <th>Station</th>
+              <th>Status</th>
+              <th>IP / OS</th>
+              <th>CPU Usage</th>
+              <th>RAM Usage</th>
+              <th>Procs</th>
+              <th>0–15s Beat Track</th>
+            </tr>
+          </thead>
+          <tbody id="station-tbody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="empty-state" hidden>
+        <h2>No student workstations connected yet</h2>
+        <p>Start the local 5-client simulator or a real student agent targeting UDP <code class="mono">:9876</code> and TCP <code class="mono">:9877</code>.</p>
+        <pre class="mono">java -cp out monitor.sim.ClientSimulator</pre>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-label="Workstation inspector">
+      <div class="inspector-head">
+        <div>
+          <h2 id="proc-title">Select a workstation</h2>
+          <p class="mono inspector-meta" id="proc-meta">Click any row to inspect processes, screen, or lock</p>
+        </div>
+        <div class="inspector-head-actions">
+          <button type="button" class="btn-danger-outline" id="lock-one-btn" disabled>Lock</button>
+          <button type="button" class="btn-primary" id="refresh-proc-btn" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span>Refresh TCP</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="inspector-tabs" role="tablist" aria-label="Inspector mode">
+        <button type="button" class="tab-btn active" data-tab="processes">Processes</button>
+        <button type="button" class="tab-btn" data-tab="screen">Screen &amp; Control</button>
+      </div>
+
+      <div class="tab-pane" id="tab-processes">
+        <div class="inspector-controls">
+          <input id="proc-search" type="search" placeholder="Filter processes by name, PID, or user..." aria-label="Filter running processes">
+          <span class="tcp-pill" id="proc-tcp-badge">NO TCP</span>
+        </div>
+
+        <div class="proc-scroll">
+          <table class="proc-table">
+            <thead>
+              <tr>
+                <th>PID</th>
+                <th>Process</th>
+                <th>User</th>
+                <th class="num">CPU</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="proc-tbody"></tbody>
+          </table>
+          <div class="proc-empty" id="proc-empty">
+            Choose an online workstation on the left to inspect its live process table.
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-pane" id="tab-screen" hidden>
+        <div class="screen-toolbar">
+          <button type="button" class="btn-secondary" id="control-toggle-btn" disabled>Remote Control: OFF</button>
+          <span class="mono sub-meta" id="screen-stats">Waiting for frame...</span>
+        </div>
+        <div class="screen-stage">
+          <canvas id="screen-canvas" width="960" height="540" tabindex="0" aria-label="Remote student screen"></canvas>
+          <div class="screen-placeholder" id="screen-placeholder">
+            Select an online workstation to start live screen streaming.
+          </div>
+        </div>
+        <p class="screen-hint">When Remote Control is ON, click the screen above to focus and send mouse/keyboard input.</p>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "name": "Classroom Network Monitor (Lab 29)",
+  "world": "wayfinding-cartography-signage-midnight-transit-diagram",
+  "seed": "seed:5d33fefa44814b06",
+  "mode": "operate",
+  "colors": {
+    "midnight-enamel": "#0B1230",
+    "navy-plate": "#0F1A3F",
+    "navy-elevated": "#142352",
+    "navy-selected": "#182F6E",
+    "border-hairline": "#22366B",
+    "border-strong": "#37549E",
+    "porcelain-ink": "#FFFFFF",
+    "porcelain-secondary": "#C5D3EE",
+    "porcelain-muted": "#A3B5DB",
+    "line-green": "#22B14C",
+    "line-cobalt": "#1E5BFF",
+    "line-amber": "#FFC20E",
+    "line-scarlet": "#E21D2D"
+  },
+  "typography": {
+    "display": "Barlow, system-ui, sans-serif",
+    "body": "Source Sans 3, system-ui, sans-serif",
+    "mono": "JetBrains Mono, ui-monospace, monospace"
+  },
+  "rounded": {
+    "xs": "3px",
+    "sm": "4px",
+    "md": "6px",
+    "pill": "999px"
+  }
+}

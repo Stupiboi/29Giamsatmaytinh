@@ -1,0 +1,24 @@
+out/
+*.class
+*.rar
+*.log
+*.tmp
+
+# Tailscale binaries & large MSI installer (>100MB GitHub limit)
+tailscale/*.msi
+tailscale/app/
+tailscale/bin/
+tailscale/extracted/
+
+# Impeccable runtime/snapshot artifacts
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/reference/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+
+# Duplicate extracted backup folder & binary tools
+"29Giamsatmaytinh (1)/"
+29Giamsatmaytinh\ (1)/
+*.exe
