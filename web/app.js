@@ -48,6 +48,14 @@
     sortSelect: document.getElementById('sort-select'),
     searchInput: document.getElementById('search-input'),
     miniPreviewBtn: document.getElementById('mini-preview-btn'),
+    toggleBroadcastBtn: document.getElementById('toggle-broadcast-btn'),
+    broadcastBar: document.getElementById('broadcast-bar'),
+    broadcastLivePill: document.getElementById('broadcast-live-pill'),
+    broadcastMode: document.getElementById('broadcast-mode'),
+    broadcastPreset: document.getElementById('broadcast-preset'),
+    broadcastTarget: document.getElementById('broadcast-target'),
+    startBroadcastBtn: document.getElementById('start-broadcast-btn'),
+    stopBroadcastBtn: document.getElementById('stop-broadcast-btn'),
     lockAllBtn: document.getElementById('lock-all-btn'),
     unlockAllBtn: document.getElementById('unlock-all-btn'),
     toggleNotifyBtn: document.getElementById('toggle-notify-btn'),
@@ -189,6 +197,16 @@
       els.teacherIpBtn.title = ips ? `Teacher IPs: ${ips} — Click to copy ${env.primaryIp}` : 'Copy Teacher IP';
       els.teacherIpBtn.dataset.ip = env.primaryIp;
     }
+    const tb = env.teacherBroadcast || {};
+    const isLive = Boolean(tb.active);
+    els.toggleBroadcastBtn.classList.toggle('active', isLive);
+    els.toggleBroadcastBtn.textContent = isLive ? `Sharing (${tb.viewerCount ?? 0})` : 'Share Screen';
+    els.broadcastLivePill.classList.toggle('live', isLive);
+    els.broadcastLivePill.textContent = isLive
+      ? `LIVE · ${tb.viewerCount ?? 0} viewer(s) · ${Number(tb.lastFrameKb || 0).toFixed(1)} KB`
+      : 'IDLE';
+    els.startBroadcastBtn.textContent = isLive ? 'Update Share' : 'Start Share';
+    els.stopBroadcastBtn.disabled = !isLive;
   }
 
   function renderHubMap() {
@@ -740,6 +758,32 @@
       setActiveTab('screen');
       setScreenExpanded(true);
     }
+  });
+
+  els.toggleBroadcastBtn.addEventListener('click', () => {
+    els.broadcastBar.hidden = !els.broadcastBar.hidden;
+  });
+
+  els.startBroadcastBtn.addEventListener('click', async () => {
+    const [fpsStr, qualStr] = String(els.broadcastPreset.value || '6,0.55').split(',');
+    const targetClientId = els.broadcastTarget.value === 'selected' ? (state.selectedId || '') : '';
+    if (els.broadcastTarget.value === 'selected' && !targetClientId) {
+      return showToast('Select a workstation first');
+    }
+    const { ok, data } = await postJson('/api/teacher-screen/start', {
+      mode: els.broadcastMode.value,
+      fps: Number(fpsStr) || 6,
+      quality: Number(qualStr) || 0.55,
+      targetClientId
+    });
+    showToast(ok
+      ? `Sharing Teacher Screen (${data.mode}) to ${data.notified ?? 0} workstation(s)`
+      : 'Failed to start screen broadcast');
+  });
+
+  els.stopBroadcastBtn.addEventListener('click', async () => {
+    const { ok } = await postJson('/api/teacher-screen/stop', {});
+    showToast(ok ? 'Stopped sharing Teacher Screen' : 'Failed to stop screen broadcast');
   });
 
   els.lockAllBtn.addEventListener('click', async () => {

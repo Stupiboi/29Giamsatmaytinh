@@ -16,7 +16,9 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -61,6 +63,7 @@ public final class ClientSimulator implements AutoCloseable {
         final NodeProfile profile;
         final CopyOnWriteArrayList<ProcessInfo> processes;
         final AtomicBoolean streaming = new AtomicBoolean(false);
+        final AtomicBoolean watchingTeacher = new AtomicBoolean(false);
         volatile boolean locked;
         volatile String lockMessage = "";
         volatile String popupText = "";
@@ -70,6 +73,8 @@ public final class ClientSimulator implements AutoCloseable {
         volatile double lastCpu;
         volatile double lastRam;
         Thread screenThread;
+        Thread teacherWatchThread;
+        volatile Socket teacherWatchSocket;
 
         SimState(NodeProfile profile) {
             this.profile = profile;
@@ -208,6 +213,7 @@ public final class ClientSimulator implements AutoCloseable {
                 }
             } catch (IOException e) {
                 stopScreen(st);
+                stopWatchingTeacher(st);
                 if (running.get()) {
                     try { Thread.sleep(2000L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                 }
@@ -254,6 +260,8 @@ public final class ClientSimulator implements AutoCloseable {
             }
             case "START_SCREEN" -> startScreen(st);
             case "STOP_SCREEN" -> stopScreen(st);
+            case "START_TEACHER_SCREEN" -> startWatchingTeacher(st);
+            case "STOP_TEACHER_SCREEN" -> stopWatchingTeacher(st);
             default -> {}
         }
     }
@@ -305,6 +313,43 @@ public final class ClientSimulator implements AutoCloseable {
         } catch (Exception ignored) {
         } finally {
             st.streaming.set(false);
+        }
+    }
+
+    private void startWatchingTeacher(SimState st) {
+        stopWatchingTeacher(st);
+        st.watchingTeacher.set(true);
+        st.teacherWatchThread = new Thread(() -> {
+            try (Socket socket = new Socket(serverHost, screenPort);
+                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                 DataInputStream in = new DataInputStream(socket.getInputStream())) {
+                st.teacherWatchSocket = socket;
+                out.writeUTF("SUB_TEACHER:" + st.profile.clientId());
+                out.flush();
+                while (running.get() && st.watchingTeacher.get()) {
+                    ScreenFrameCodec.readFrame(in);
+                }
+            } catch (EOFException ignored) {
+            } catch (Exception ignored) {
+            } finally {
+                st.watchingTeacher.set(false);
+                st.teacherWatchSocket = null;
+            }
+        }, "sim-watch-" + st.profile.clientId());
+        st.teacherWatchThread.setDaemon(true);
+        st.teacherWatchThread.start();
+    }
+
+    private void stopWatchingTeacher(SimState st) {
+        st.watchingTeacher.set(false);
+        Socket s = st.teacherWatchSocket;
+        st.teacherWatchSocket = null;
+        if (s != null) {
+            try { s.close(); } catch (IOException ignored) {}
+        }
+        if (st.teacherWatchThread != null) {
+            st.teacherWatchThread.interrupt();
+            st.teacherWatchThread = null;
         }
     }
 
@@ -378,7 +423,10 @@ public final class ClientSimulator implements AutoCloseable {
     @Override
     public void close() {
         running.set(false);
-        for (SimState st : states) stopScreen(st);
+        for (SimState st : states) {
+            stopScreen(st);
+            stopWatchingTeacher(st);
+        }
         scheduler.shutdownNow();
         if (udpSocket != null) udpSocket.close();
         synchronized (openSockets) {

@@ -2,6 +2,7 @@ package monitor.server;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import monitor.client.ScreenCapturer;
 import monitor.protocol.JsonMini;
 import monitor.protocol.Protocol;
 import monitor.protocol.Protocol.HeartbeatPayload;
@@ -13,6 +14,8 @@ import monitor.protocol.ScreenFrameCodec.ScreenFrame;
 import monitor.server.ClientRegistry.ClientEntry;
 import monitor.server.ClientRegistry.TcpSession;
 
+import java.awt.AWTException;
+import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.DataInputStream;
@@ -60,9 +63,16 @@ public final class TeacherServer implements AutoCloseable {
     private final ClientRegistry registry = new ClientRegistry();
     private final Path webRoot;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean broadcastingTeacher = new AtomicBoolean(false);
     private final CopyOnWriteArrayList<OutputStream> sseClients = new CopyOnWriteArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor();
+
+    private volatile String broadcastMode = "windowed";
+    private volatile int broadcastFps = 6;
+    private volatile float broadcastQuality = 0.55f;
+    private volatile int broadcastLastFrameBytes = 0;
+    private Thread teacherBroadcastThread;
 
     private DatagramSocket udpSocket;
     private ServerSocket tcpServer;
@@ -204,22 +214,39 @@ public final class TeacherServer implements AutoCloseable {
     }
 
     private void handleScreenClient(Socket socket) {
+        String subClientId = null;
         try (socket; DataInputStream in = new DataInputStream(socket.getInputStream())) {
-            String clientId = in.readUTF();
+            String header = in.readUTF();
+            if (header.startsWith("SUB_TEACHER:")) {
+                subClientId = header.substring("SUB_TEACHER:".length());
+                registry.addTeacherSubscriber(subClientId, socket);
+                broadcastState();
+                // Hold socket open until teacher stops broadcast or student closes
+                while (running.get() && in.read() != -1) {
+                    // Wait for EOF
+                }
+                return;
+            }
             while (running.get()) {
                 ScreenFrame frame = ScreenFrameCodec.readFrame(in);
-                registry.broadcastScreenFrame(clientId, frame);
+                registry.broadcastScreenFrame(header, frame);
             }
         } catch (EOFException ignored) {
         } catch (IOException e) {
-            if (running.get()) {
+            if (running.get() && subClientId == null) {
                 System.err.println("[Server] Screen stream closed: " + e.getMessage());
+            }
+        } finally {
+            if (subClientId != null) {
+                registry.removeTeacherSubscriber(subClientId, socket);
+                broadcastState();
             }
         }
     }
 
     private void configureHttpRoutes() {
         httpServer.createContext("/api/clients", this::handleClientsRoute);
+        httpServer.createContext("/api/teacher-screen", this::handleTeacherScreenRoute);
         httpServer.createContext("/api/events", this::handleSseRoute);
         httpServer.createContext("/api/health", ex -> {
             List<Map<String, String>> hostIps = discoverHostIps();
@@ -234,6 +261,99 @@ public final class TeacherServer implements AutoCloseable {
             sendJson(ex, 200, JsonMini.stringify(health));
         });
         httpServer.createContext("/", this::handleStaticFile);
+    }
+
+    private void handleTeacherScreenRoute(HttpExchange ex) throws IOException {
+        if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            sendJson(ex, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        String path = ex.getRequestURI().getPath();
+        if ("/api/teacher-screen/start".equals(path)) {
+            Map<String, Object> body = readJsonBody(ex);
+            String mode = JsonMini.str(body, "mode", "windowed");
+            int fps = (int) Math.max(1, Math.min(12, JsonMini.lng(body, "fps", 6L)));
+            float quality = (float) Math.max(0.25, Math.min(0.85, JsonMini.num(body, "quality", 0.55)));
+            String target = JsonMini.str(body, "targetClientId", "");
+            int notified = startTeacherBroadcast(mode, fps, quality, target);
+            sendJson(ex, 200, JsonMini.stringify(Map.of(
+                    "ok", true, "active", true, "mode", broadcastMode, "fps", broadcastFps, "notified", notified)));
+            return;
+        }
+        if ("/api/teacher-screen/stop".equals(path)) {
+            int stopped = stopTeacherBroadcast();
+            sendJson(ex, 200, JsonMini.stringify(Map.of("ok", true, "active", false, "stopped", stopped)));
+            return;
+        }
+        sendJson(ex, 404, "{\"error\":\"Not found\"}");
+    }
+
+    public synchronized int startTeacherBroadcast(String mode, int fps, float quality, String targetClientId) {
+        this.broadcastMode = "fullscreen".equalsIgnoreCase(mode) ? "fullscreen" : "windowed";
+        this.broadcastFps = fps;
+        this.broadcastQuality = quality;
+        if (broadcastingTeacher.compareAndSet(false, true)) {
+            teacherBroadcastThread = new Thread(this::runTeacherBroadcastLoop, "teacher-broadcast");
+            teacherBroadcastThread.setDaemon(true);
+            teacherBroadcastThread.start();
+        }
+        int notified = registry.sendStartTeacherScreen(targetClientId, this.broadcastMode);
+        broadcastState();
+        return notified;
+    }
+
+    public synchronized int stopTeacherBroadcast() {
+        broadcastingTeacher.set(false);
+        broadcastLastFrameBytes = 0;
+        if (teacherBroadcastThread != null) {
+            teacherBroadcastThread.interrupt();
+            teacherBroadcastThread = null;
+        }
+        int stopped = registry.sendStopTeacherScreen();
+        broadcastState();
+        return stopped;
+    }
+
+    private void runTeacherBroadcastLoop() {
+        ScreenCapturer capturer = null;
+        try {
+            capturer = new ScreenCapturer();
+        } catch (AWTException ignored) {}
+
+        BufferedImage prevSynthetic = null;
+        int tick = 0;
+        try {
+            while (running.get() && broadcastingTeacher.get()) {
+                long started = System.currentTimeMillis();
+                if (registry.teacherSubscriberCount() > 0) {
+                    ScreenFrame frame;
+                    if (capturer != null) {
+                        frame = capturer.captureNext(broadcastQuality);
+                    } else {
+                        BufferedImage img = new BufferedImage(640, 360, BufferedImage.TYPE_INT_RGB);
+                        frame = ScreenFrameCodec.encodeDiff(prevSynthetic, img, broadcastQuality, tick % 20 == 0);
+                        prevSynthetic = img;
+                    }
+                    if (!frame.tiles().isEmpty()) {
+                        broadcastLastFrameBytes = registry.broadcastTeacherFrame(frame);
+                    }
+                    tick++;
+                }
+                long intervalMs = Math.max(80L, 1000L / Math.max(1, broadcastFps));
+                long spent = System.currentTimeMillis() - started;
+                if (intervalMs > spent) {
+                    Thread.sleep(intervalMs - spent);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            if (running.get() && broadcastingTeacher.get()) {
+                System.err.println("[Server] Teacher broadcast error: " + e.getMessage());
+            }
+        } finally {
+            broadcastingTeacher.set(false);
+        }
     }
 
     private void handleClientsRoute(HttpExchange ex) throws IOException {
@@ -414,12 +534,20 @@ public final class TeacherServer implements AutoCloseable {
 
     private String buildStateJson() {
         List<Map<String, String>> hostIps = discoverHostIps();
+        Map<String, Object> broadcastInfo = new LinkedHashMap<>();
+        broadcastInfo.put("active", broadcastingTeacher.get());
+        broadcastInfo.put("mode", broadcastMode);
+        broadcastInfo.put("fps", broadcastFps);
+        broadcastInfo.put("viewerCount", registry.teacherSubscriberCount());
+        broadcastInfo.put("lastFrameKb", Math.round((broadcastLastFrameBytes / 1024.0) * 10.0) / 10.0);
+
         Map<String, Object> envelope = registry.snapshotSummaryEnvelope();
         envelope.put("udpPort", udpPort());
         envelope.put("tcpPort", tcpPort());
         envelope.put("screenPort", screenPort());
         envelope.put("primaryIp", hostIps.isEmpty() ? "127.0.0.1" : hostIps.get(0).get("ip"));
         envelope.put("serverIps", hostIps);
+        envelope.put("teacherBroadcast", broadcastInfo);
         return JsonMini.stringify(envelope);
     }
 
@@ -541,12 +669,14 @@ public final class TeacherServer implements AutoCloseable {
     @Override
     public void close() {
         running.set(false);
+        stopTeacherBroadcast();
         ticker.shutdownNow();
         for (OutputStream os : sseClients) {
             closeQuietly(os);
         }
         sseClients.clear();
         registry.closeAllScreenViewers();
+        registry.closeAllTeacherSubscribers();
         if (udpSocket != null) udpSocket.close();
         if (tcpServer != null) {
             try { tcpServer.close(); } catch (IOException ignored) {}

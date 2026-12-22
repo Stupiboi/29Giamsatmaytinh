@@ -88,6 +88,17 @@ public final class ProtocolCodec {
         return "{\"type\":\"STOP_SCREEN\"}";
     }
 
+    public static String encodeStartTeacherScreen(String mode) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("type", "START_TEACHER_SCREEN");
+        m.put("mode", (mode == null || mode.isBlank()) ? "windowed" : mode);
+        return JsonMini.stringify(m);
+    }
+
+    public static String encodeStopTeacherScreen() {
+        return "{\"type\":\"STOP_TEACHER_SCREEN\"}";
+    }
+
     public static String encodeLockScreen(boolean locked, String message) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("type", locked ? "LOCK_SCREEN" : "UNLOCK_SCREEN");

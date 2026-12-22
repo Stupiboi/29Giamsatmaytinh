@@ -94,6 +94,7 @@
     <div class="toolbar-right">
       <div class="classroom-actions">
         <button type="button" class="btn-secondary" id="mini-preview-btn">Mini Screens: OFF</button>
+        <button type="button" class="btn-secondary" id="toggle-broadcast-btn">Share Screen</button>
         <button type="button" class="btn-secondary" id="lock-all-btn">Lock All</button>
         <button type="button" class="btn-secondary" id="unlock-all-btn">Unlock All</button>
         <button type="button" class="btn-secondary" id="toggle-notify-btn">Broadcast Popup</button>
@@ -115,6 +116,24 @@
         <input id="search-input" type="search" placeholder="Filter workstation, IP, or OS..." aria-label="Filter workstation, IP, or OS">
       </div>
     </div>
+  </div>
+
+  <div class="notify-bar" id="broadcast-bar" hidden>
+    <span class="broadcast-live-pill" id="broadcast-live-pill">IDLE</span>
+    <select id="broadcast-mode" aria-label="Student viewer mode">
+      <option value="windowed">Windowed (Student can resize/minimize)</option>
+      <option value="fullscreen">Fullscreen (Focus mode)</option>
+    </select>
+    <select id="broadcast-preset" aria-label="Stream quality preset">
+      <option value="6,0.55">Smooth · 6 FPS</option>
+      <option value="3,0.40">Low Bandwidth · 3 FPS (Hotspot/Tailscale)</option>
+    </select>
+    <select id="broadcast-target" aria-label="Broadcast target">
+      <option value="all">All Online Students</option>
+      <option value="selected">Selected Student Only</option>
+    </select>
+    <button type="button" class="btn-primary" id="start-broadcast-btn">Start Share</button>
+    <button type="button" class="btn-danger-outline" id="stop-broadcast-btn" disabled>Stop Share</button>
   </div>
 
   <div class="notify-bar" id="notify-bar" hidden>

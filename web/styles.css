@@ -377,6 +377,32 @@ button:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visibl
   flex-wrap: wrap;
 }
 
+.notify-bar select {
+  background: var(--bg-ground);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--ink-primary);
+}
+
+.broadcast-live-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bg-ground);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+}
+
+.broadcast-live-pill.live {
+  background: rgba(34, 177, 76, 0.2);
+  color: #86EFAC;
+  border-color: rgba(34, 177, 76, 0.55);
+}
+
 .notify-bar #notify-title { width: 220px; }
 .notify-bar #notify-msg { flex: 1; min-width: 240px; }
 

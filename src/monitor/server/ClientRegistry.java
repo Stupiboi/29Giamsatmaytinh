@@ -11,8 +11,11 @@ import monitor.protocol.ScreenFrameCodec;
 import monitor.protocol.ScreenFrameCodec.ScreenFrame;
 
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -80,6 +83,10 @@ public final class ClientRegistry {
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<OutputStream>> screenViewers =
             new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, TeacherSubscriber> teacherSubscribers =
+            new ConcurrentHashMap<>();
+
+    private record TeacherSubscriber(Socket socket, DataOutputStream out) {}
 
     public ClientRegistry() {
         this(Clock.systemUTC());
@@ -282,6 +289,87 @@ public final class ClientRegistry {
             list.clear();
         }
         screenViewers.clear();
+    }
+
+    public void addTeacherSubscriber(String clientId, Socket socket) throws IOException {
+        DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+        TeacherSubscriber prev = teacherSubscribers.put(clientId, new TeacherSubscriber(socket, out));
+        if (prev != null) {
+            try { prev.socket().close(); } catch (IOException ignored) {}
+        }
+    }
+
+    public void removeTeacherSubscriber(String clientId, Socket socket) {
+        TeacherSubscriber sub = teacherSubscribers.get(clientId);
+        if (sub != null && sub.socket() == socket) {
+            teacherSubscribers.remove(clientId, sub);
+        }
+    }
+
+    public void closeAllTeacherSubscribers() {
+        for (TeacherSubscriber sub : teacherSubscribers.values()) {
+            try { sub.socket().close(); } catch (IOException ignored) {}
+        }
+        teacherSubscribers.clear();
+    }
+
+    public int teacherSubscriberCount() {
+        return teacherSubscribers.size();
+    }
+
+    public int sendStartTeacherScreen(String targetClientId, String mode) {
+        String payload = ProtocolCodec.encodeStartTeacherScreen(mode);
+        if (targetClientId != null && !targetClientId.isBlank()) {
+            ClientEntry entry = clients.get(targetClientId);
+            if (entry != null && entry.tcpSession != null && entry.tcpSession.isOpen()) {
+                return sendQuietly(entry.tcpSession, payload) ? 1 : 0;
+            }
+            return 0;
+        }
+        int sent = 0;
+        for (ClientEntry entry : clients.values()) {
+            if (entry.tcpSession != null && entry.tcpSession.isOpen() && sendQuietly(entry.tcpSession, payload)) {
+                sent++;
+            }
+        }
+        return sent;
+    }
+
+    public int sendStopTeacherScreen() {
+        String payload = ProtocolCodec.encodeStopTeacherScreen();
+        int sent = 0;
+        for (ClientEntry entry : clients.values()) {
+            if (entry.tcpSession != null && entry.tcpSession.isOpen() && sendQuietly(entry.tcpSession, payload)) {
+                sent++;
+            }
+        }
+        closeAllTeacherSubscribers();
+        return sent;
+    }
+
+    public int broadcastTeacherFrame(ScreenFrame frame) {
+        if (teacherSubscribers.isEmpty()) return 0;
+        byte[] packetBytes;
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
+            ScreenFrameCodec.writeFrame(new DataOutputStream(baos), frame);
+            packetBytes = baos.toByteArray();
+        } catch (IOException e) {
+            return 0;
+        }
+        for (Map.Entry<String, TeacherSubscriber> entry : teacherSubscribers.entrySet()) {
+            TeacherSubscriber sub = entry.getValue();
+            try {
+                synchronized (sub.out()) {
+                    sub.out().write(packetBytes);
+                    sub.out().flush();
+                }
+            } catch (IOException e) {
+                teacherSubscribers.remove(entry.getKey(), sub);
+                try { sub.socket().close(); } catch (IOException ignored) {}
+            }
+        }
+        return packetBytes.length;
     }
 
     public void broadcastScreenFrame(String clientId, ScreenFrame frame) {

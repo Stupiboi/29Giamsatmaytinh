@@ -11,7 +11,9 @@ import monitor.protocol.ScreenFrameCodec.ScreenFrame;
 import java.awt.AWTException;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -42,14 +44,18 @@ public final class StudentAgent implements AutoCloseable {
     private final boolean allowControl;
     private final TelemetryCollector collector;
     private final ScreenLockOverlay lockOverlay;
+    private final TeacherScreenViewer teacherViewer = new TeacherScreenViewer();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean streamingScreen = new AtomicBoolean(false);
+    private final AtomicBoolean watchingTeacher = new AtomicBoolean(false);
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
     private InetAddress serverAddress;
     private DatagramSocket udpSocket;
     private Thread tcpThread;
     private Thread screenThread;
+    private Thread teacherWatchThread;
+    private volatile Socket teacherWatchSocket;
     private ScreenCapturer screenCapturer;
     private InputController inputController;
     private volatile int streamFps = 6;
@@ -132,6 +138,7 @@ public final class StudentAgent implements AutoCloseable {
                 }
             } catch (Exception e) {
                 stopScreenStream();
+                stopWatchingTeacherScreen();
                 if (running.get()) {
                     System.err.println("[Client] TCP disconnected (" + e.getMessage() + "), retrying in 3s...");
                     sleepQuietly(3000L);
@@ -151,6 +158,8 @@ public final class StudentAgent implements AutoCloseable {
                 startScreenStream();
             }
             case "STOP_SCREEN" -> stopScreenStream();
+            case "START_TEACHER_SCREEN" -> startWatchingTeacherScreen(JsonMini.str(msg, "mode", "windowed"));
+            case "STOP_TEACHER_SCREEN" -> stopWatchingTeacherScreen();
             case "LOCK_SCREEN" -> {
                 lockOverlay.lock(JsonMini.str(msg, "message", ""));
                 sendImmediateHeartbeat();
@@ -265,6 +274,53 @@ public final class StudentAgent implements AutoCloseable {
         }
     }
 
+    private synchronized void startWatchingTeacherScreen(String mode) {
+        stopWatchingTeacherScreen();
+        watchingTeacher.set(true);
+        teacherViewer.open(mode);
+        teacherWatchThread = new Thread(this::runTeacherWatchLoop, "watch-teacher-" + collector.clientId());
+        teacherWatchThread.setDaemon(true);
+        teacherWatchThread.start();
+    }
+
+    private synchronized void stopWatchingTeacherScreen() {
+        watchingTeacher.set(false);
+        teacherViewer.close();
+        Socket s = teacherWatchSocket;
+        teacherWatchSocket = null;
+        if (s != null) {
+            try { s.close(); } catch (IOException ignored) {}
+        }
+        if (teacherWatchThread != null) {
+            teacherWatchThread.interrupt();
+            teacherWatchThread = null;
+        }
+    }
+
+    private void runTeacherWatchLoop() {
+        try (Socket socket = new Socket(serverHost, screenPort);
+             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+             DataInputStream in = new DataInputStream(socket.getInputStream())) {
+            this.teacherWatchSocket = socket;
+            out.writeUTF("SUB_TEACHER:" + collector.clientId());
+            out.flush();
+
+            while (running.get() && watchingTeacher.get()) {
+                ScreenFrame frame = ScreenFrameCodec.readFrame(in);
+                teacherViewer.applyFrame(frame);
+            }
+        } catch (EOFException ignored) {
+        } catch (Exception e) {
+            if (running.get() && watchingTeacher.get()) {
+                System.err.println("[Client] Teacher screen stream ended: " + e.getMessage());
+            }
+        } finally {
+            watchingTeacher.set(false);
+            teacherViewer.close();
+            teacherWatchSocket = null;
+        }
+    }
+
     private static void sleepQuietly(long ms) {
         try {
             Thread.sleep(ms);
@@ -277,6 +333,7 @@ public final class StudentAgent implements AutoCloseable {
     public void close() {
         running.set(false);
         stopScreenStream();
+        stopWatchingTeacherScreen();
         lockOverlay.unlock();
         scheduler.shutdownNow();
         if (udpSocket != null) {

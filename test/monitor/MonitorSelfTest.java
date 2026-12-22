@@ -168,6 +168,8 @@ public final class MonitorSelfTest {
             AtomicBoolean gotLock = new AtomicBoolean(false);
             AtomicBoolean gotPopup = new AtomicBoolean(false);
             AtomicBoolean gotInput = new AtomicBoolean(false);
+            AtomicBoolean gotStartTeacher = new AtomicBoolean(false);
+            AtomicBoolean gotStopTeacher = new AtomicBoolean(false);
 
             try (Socket tcp = new Socket("127.0.0.1", tcpPort)) {
                 BufferedWriter out = new BufferedWriter(new OutputStreamWriter(tcp.getOutputStream(), StandardCharsets.UTF_8));
@@ -196,6 +198,10 @@ public final class MonitorSelfTest {
                                 gotPopup.set(true);
                             } else if ("INPUT_EVENT".equals(type)) {
                                 gotInput.set(true);
+                            } else if ("START_TEACHER_SCREEN".equals(type)) {
+                                gotStartTeacher.set(true);
+                            } else if ("STOP_TEACHER_SCREEN".equals(type)) {
+                                gotStopTeacher.set(true);
                             } else if ("KILL_PROCESS".equals(type)) {
                                 String reqId = JsonMini.str(cmd, "requestId", "");
                                 out.write(ProtocolCodec.encodeActionResult(reqId, true, "Terminated PID 999"));
@@ -276,6 +282,34 @@ public final class MonitorSelfTest {
                 assertTrue(gotLock.get(), "client received LOCK_SCREEN");
                 assertTrue(gotPopup.get(), "client received POPUP_MESSAGE");
                 assertTrue(gotInput.get(), "client received INPUT_EVENT");
+
+                // Test Teacher -> Student screen broadcast over TCP :9878
+                HttpResponse<String> startBcRes = http.send(
+                        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + httpPort + "/api/teacher-screen/start"))
+                                .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"windowed\",\"fps\":5}"))
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertEq(200, startBcRes.statusCode(), "POST /api/teacher-screen/start 200");
+
+                try (Socket subSock = new Socket("127.0.0.1", screenPort)) {
+                    DataOutputStream subOut = new DataOutputStream(subSock.getOutputStream());
+                    DataInputStream subIn = new DataInputStream(subSock.getInputStream());
+                    subOut.writeUTF("SUB_TEACHER:PC-LOOP");
+                    subOut.flush();
+                    ScreenFrame teacherFrame = ScreenFrameCodec.readFrame(subIn);
+                    assertTrue(teacherFrame.screenW() > 0 && !teacherFrame.tiles().isEmpty(),
+                            "received live teacher ScreenFrame");
+                }
+
+                HttpResponse<String> stopBcRes = http.send(
+                        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + httpPort + "/api/teacher-screen/stop"))
+                                .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertEq(200, stopBcRes.statusCode(), "POST /api/teacher-screen/stop 200");
+                Thread.sleep(100L);
+                assertTrue(gotStartTeacher.get(), "client received START_TEACHER_SCREEN");
+                assertTrue(gotStopTeacher.get(), "client received STOP_TEACHER_SCREEN");
             }
         }
     }
